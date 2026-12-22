@@ -1,0 +1,14 @@
+[Unit]
+Description=Docker Rescue Telegram for %i
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+Environment=RESCUE_CONFIG=/etc/docker-rescue-telegram/telegram
+ExecStart=/usr/bin/bash /usr/local/bin/docker-rescue-telegram %i --watch
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
