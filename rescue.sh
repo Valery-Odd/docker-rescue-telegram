@@ -28,34 +28,47 @@ notify() {
     fi
 }
 
-fail() {
-    notify "$1"
-    exit 1
+check_container() {
+    local info
+    local format='{{.Id}} {{.State.Status}} {{.State.ExitCode}} {{.HostConfig.RestartPolicy.Name}}'
+    if ! info=$(docker container inspect --format "$format" -- "$name"); then
+        notify "⚠️ Не могу проверить контейнер. Проверь Docker и имя контейнера. Наблюдение остановлено."
+        exit 1
+    fi
+    read -r id status code policy <<< "$info"
 }
 
-format='{{.Id}} {{.State.Status}} {{.State.ExitCode}} {{.HostConfig.RestartPolicy.Name}}'
 while true; do
-    info=$(docker container inspect --format "$format" -- "$name") ||
-        fail "⚠️ Не могу проверить контейнер. Проверь Docker и имя контейнера."
-    read -r id status code policy <<< "$info"
+    check_container
     echo "$name: $status (код $code)"
-
     [[ $mode == --watch ]] || exit 0
     [[ $status == exited && $code != 0 ]] && break
     sleep 30
 done
 
-# Одна попытка запуска. Если Docker уже сам перезапускает контейнер, не вмешиваемся.
+# Отсчитываем минуты с момента обнаружения сбоя.
+SECONDS=0
 if [[ -n $policy && $policy != no ]]; then
-    fail "⚠️ Код выхода $code. Перезапуском управляет Docker ($policy)."
+    notify "⚠️ Код выхода $code. Перезапуском управляет Docker ($policy)."
+else
+    notify "🔴 Контейнер упал (код $code). Вставай, на работу пора!"
+    if docker start -- "$id" >/dev/null; then
+        sleep 2
+    fi
+    check_container
+    if [[ $status != running ]]; then
+        notify "❌ Статус после попытки запуска: $status. Проверь docker logs --tail 30 $name"
+    fi
 fi
 
-notify "🔴 Контейнер упал (код $code). Вставай, на работу пора!"
-logs="Проверь docker logs --tail 30 $name"
-docker start -- "$id" >/dev/null || fail "❌ Не удалось запустить контейнер. $logs"
+# Ждём до следующей полной минуты с учётом времени на запуск и отправку.
+while [[ $status != running ]]; do
+    sleep "$((60 - SECONDS % 60))"
+    check_container
+    minute=$((SECONDS / 60))
+    if [[ $status != running ]] && (( minute <= 5 )); then
+        notify "⏰ Контейнер лежит уже $minute мин."
+    fi
+done
 
-sleep 2
-status=$(docker container inspect --format '{{.State.Status}}' -- "$id") ||
-    fail "⚠️ Запуск выполнен, но проверить результат не удалось."
-[[ $status == running ]] || fail "❌ После запуска статус $status. $logs"
 notify "🟢 Контейнер снова работает. Наблюдение завершено."
