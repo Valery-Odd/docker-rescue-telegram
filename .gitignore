@@ -1,0 +1,4 @@
+.env
+telegram
+*.token
+__pycache__/
